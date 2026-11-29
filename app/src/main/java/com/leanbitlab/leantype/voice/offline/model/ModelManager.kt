@@ -21,7 +21,11 @@ class ModelManager(
     private val modelsDir: File
         get() = File(context.filesDir, "models").apply { if (!exists()) mkdirs() }
 
+    /** Only known engine names become file names: a name like "../.." would leave the models folder */
+    private fun isKnownEngine(engineType: String) = engineType == VoiceConstants.ENGINE_WHISPER
+
     fun getModelState(engineType: String): ModelState {
+        if (!isKnownEngine(engineType)) return ModelState(engineType, ModelState.STATE_MISSING, "Unsupported engine")
         val targetFile = File(modelsDir, engineType)
         if (!targetFile.exists()) {
             return ModelState(engineType, ModelState.STATE_MISSING, "Model not imported")
@@ -39,6 +43,7 @@ class ModelManager(
     }
 
     fun isModelReady(engineType: String): Boolean {
+        if (!isKnownEngine(engineType)) return false
         val targetFile = File(modelsDir, engineType)
         if (!targetFile.exists()) return false
 
@@ -103,6 +108,7 @@ class ModelManager(
     }
 
     fun deleteModel(engineType: String): Boolean {
+        if (!isKnownEngine(engineType)) return false
         onPreDeleteModel?.invoke(engineType)
         val targetDir = File(modelsDir, engineType)
         return targetDir.deleteRecursively()

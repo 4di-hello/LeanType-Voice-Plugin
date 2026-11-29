@@ -30,6 +30,24 @@ class VoiceEngineService : Service() {
 
     private val binder = object : IVoiceEngine.Stub() {
 
+        /**
+         * Only the keyboard may use the engine: the service is exported so the keyboard can bind it, and without
+         * this any app could replace or delete the model or cancel a running dictation. Accepted are callers
+         * signed with the same key as this plugin (LeanType+ and the plugin are signed by the same key).
+         */
+        override fun onTransact(code: Int, data: android.os.Parcel, reply: android.os.Parcel?, flags: Int): Boolean {
+            if (code != INTERFACE_TRANSACTION) {
+                val caller = android.os.Binder.getCallingUid()
+                if (caller != android.os.Process.myUid() &&
+                    packageManager.checkSignatures(caller, android.os.Process.myUid()) != android.content.pm.PackageManager.SIGNATURE_MATCH
+                ) {
+                    Log.w("VoiceEngineService", "call refused: caller not signed with the plugin's key")
+                    throw SecurityException("caller not allowed")
+                }
+            }
+            return super.onTransact(code, data, reply, flags)
+        }
+
         override fun getInfo(): VoiceEngineInfo {
             return VoiceEngineInfo(
                 contractVersion = VoiceConstants.VOICE_CONTRACT_VERSION,
