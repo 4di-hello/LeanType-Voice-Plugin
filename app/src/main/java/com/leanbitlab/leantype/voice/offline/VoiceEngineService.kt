@@ -82,6 +82,7 @@ class VoiceEngineService : Service() {
 
         override fun deleteModel(engineType: String?) {
             val type = engineType ?: VoiceConstants.ENGINE_WHISPER
+            if (type != VoiceConstants.ENGINE_WHISPER) return
             unloadModel(type)
             modelManager.deleteModel(type)
         }
