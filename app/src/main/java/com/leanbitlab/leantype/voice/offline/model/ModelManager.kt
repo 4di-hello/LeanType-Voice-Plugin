@@ -82,6 +82,8 @@ class ModelManager(
         val targetEngine = request.engineType
         if (targetEngine != VoiceConstants.ENGINE_WHISPER) {
             Log.e(TAG, "Unsupported engine type for import: $targetEngine")
+            lastImportError = "unsupported engine"
+            importsDone++
             return false
         }
 
