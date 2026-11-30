@@ -10,10 +10,13 @@ permissions:
 jobs:
   kotlin:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        ref: [pr/caller-check, pr/faster-recognition]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: pr/caller-check
+          ref: ${{ matrix.ref }}
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
