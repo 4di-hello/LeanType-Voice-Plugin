@@ -1,56 +1,46 @@
-name: Model quantize
+name: Model load test on ARM
 
 on:
   push:
     branches: [model-test]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  quantize:
-    runs-on: ubuntu-latest
+  arm:
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Build tools (same whisper.cpp as the plugin)
+      - name: CPU
+        run: lscpu | grep -iE "model name|flags" | cut -c1-400
+      - name: Build like the plugin (CPU variants loaded at runtime, KleidiAI, thread pool patch)
         run: |
           cd app/src/main/cpp/whisper.cpp
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=ON >/dev/null
-          cmake --build build -j4 --target whisper-cli whisper-quantize >/dev/null
+          git apply ../patches/whisper-threadpool.patch
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=ON \
+            -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF -DGGML_CPU_ALL_VARIANTS=ON -DGGML_CPU_KLEIDIAI=ON \
+            -DGGML_OPENMP=OFF -DWHISPER_NO_OPENMP=ON >/dev/null
+          cmake --build build -j4 --target whisper-cli >/dev/null
           ls build/bin
-      - name: Download f16 model and quantize
+      - name: Download models
         run: |
           mkdir -p /tmp/m && cd /tmp/m
-          curl -sSfL -o f16.bin https://huggingface.co/cstr/whisper-large-v3-turbo-german-ggml/resolve/main/ggml-model.bin
-          q=$GITHUB_WORKSPACE/app/src/main/cpp/whisper.cpp/build/bin/whisper-quantize
-          $q f16.bin ggml-turbo-german-q8_0.bin q8_0 | tail -2
-          $q f16.bin ggml-turbo-german-q4_0.bin q4_0 | tail -2
-          ls -l; sha256sum f16.bin ggml-turbo-german-*.bin | tee SHA256SUMS.txt
-      - name: German test audio
+          base=https://github.com/4di-hello/LeanType-Voice-Plugin/releases/download/turbo-german-models
+          curl -sSfL -o q4_0.bin $base/ggml-turbo-german-q4_0.bin
+          curl -sSfL -o q8_0.bin $base/ggml-turbo-german-q8_0.bin
+          curl -sSfL -o q5_0.bin https://huggingface.co/cstr/whisper-large-v3-turbo-german-ggml/resolve/main/ggml-model-q5_0.bin
+          curl -sSfL -o futo244.bin https://dl.keyboard.futo.org/voice-input-multilingual-244.bin
+          ls -l
+      - name: Load each model
         run: |
-          sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq --no-install-recommends espeak-ng ffmpeg >/dev/null
-          mkdir -p /tmp/a && cd /tmp/a
-          espeak-ng -v de -s 150 -w s.wav "Ich komme heute etwas später nach Hause, weil der Zug Verspätung hat."
-          espeak-ng -v de -s 150 -w l.wav "Gestern war ich mit meinem Bruder in der Stadt. Wir haben ein Geschenk für unsere Mutter gesucht und am Ende eine schöne Vase gefunden. Auf dem Rückweg hat es angefangen zu regnen, deshalb waren wir komplett nass, als wir zu Hause waren."
-          for f in s l; do ffmpeg -loglevel error -y -i $f.wav -ar 16000 -ac 1 -c:a pcm_s16le ${f}16.wav; done
-      - name: Check the quantized models
-        run: |
-          cli=app/src/main/cpp/whisper.cpp/build/bin/whisper-cli
-          for m in q8_0 q4_0; do for f in s l; do
-            d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 /tmp/a/${f}16.wav)
-            ac=$(python3 -c "fr=int(float('$d')*50)+64;print(((fr+63)//64)*64)")
-            echo "=== $m $f audio_ctx=$ac"
-            $cli -m /tmp/m/ggml-turbo-german-$m.bin -f /tmp/a/${f}16.wav -t 4 -l de -ac $ac -bs 1 -bo 1 -nf -nt -mc 0 -sns 2>/dev/null
-          done; done
-      - name: Publish as pre-release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd /tmp/m
-          gh release create turbo-german-models --repo "$GITHUB_REPOSITORY" --prerelease --target model-test \
-            --title "Whisper Turbo German, q8_0 and q4_0 (test)" \
-            --notes "primeline/whisper-large-v3-turbo-german (Apache-2.0), f16 GGML from cstr/whisper-large-v3-turbo-german-ggml, quantized with whisper.cpp 1.9.6 (whisper-quantize). For testing in LeanType+. SHA-256 in SHA256SUMS.txt." \
-            ggml-turbo-german-q8_0.bin ggml-turbo-german-q4_0.bin SHA256SUMS.txt
+          cd app/src/main/cpp/whisper.cpp/build/bin
+          for m in futo244 q5_0 q8_0 q4_0; do
+            echo "=== $m"
+            ./whisper-cli -m /tmp/m/$m.bin -f ../../samples/jfk.wav -t 4 -l en -bs 1 -bo 1 -nf -nt 2>&1 \
+              | grep -vE "^whisper_model_load: +(n_|ftype|qntvr|type)|^whisper_init_state|^whisper_kv|^whisper_mel|^main: processing" | tail -25 || true
+            echo "exit ${PIPESTATUS[0]}"
+          done
