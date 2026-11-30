@@ -1,0 +1,40 @@
+name: Model load test
+
+on:
+  push:
+    branches: [model-test]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build whisper-cli (same whisper.cpp as the plugin)
+        run: |
+          cd app/src/main/cpp/whisper.cpp
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=ON >/dev/null
+          cmake --build build -j4 --target whisper-cli >/dev/null
+          ls -la build/bin/whisper-cli
+      - name: Download models
+        run: |
+          mkdir -p /tmp/m && cd /tmp/m
+          curl -sSfL -o german-q5_0.bin https://huggingface.co/cstr/whisper-large-v3-turbo-german-ggml/resolve/main/ggml-model-q5_0.bin
+          curl -sSfL -o turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+          ls -l; sha256sum *.bin
+          for f in *.bin; do echo "$f: $(head -c 4 $f | xxd -p)"; done
+      - name: Load and transcribe
+        run: |
+          cli=app/src/main/cpp/whisper.cpp/build/bin/whisper-cli
+          wav=app/src/main/cpp/whisper.cpp/samples/jfk.wav
+          for m in turbo-q5_0 german-q5_0; do
+            for ac in 0 576; do
+              echo "=== $m audio_ctx=$ac"
+              $cli -m /tmp/m/$m.bin -f $wav -t 4 -ac $ac -l auto 2>&1 | grep -E "n_vocab|n_audio_ctx|n_mels|n_text_layer|ftype|type  |error|failed|^\[|load time|total time|lang" || echo "exit $?"
+            done
+          done
