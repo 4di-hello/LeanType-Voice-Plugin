@@ -28,13 +28,24 @@ jobs:
           curl -sSfL -o turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
           ls -l; sha256sum *.bin
           for f in *.bin; do echo "$f: $(head -c 4 $f | xxd -p)"; done
-      - name: Load and transcribe
+      - name: German test audio (espeak-ng)
+        run: |
+          sudo apt-get install -y -qq espeak-ng >/dev/null
+          mkdir -p /tmp/a && cd /tmp/a
+          espeak-ng -v de -s 150 -w s.wav "Ich komme heute etwas später nach Hause, weil der Zug Verspätung hat."
+          espeak-ng -v de -s 150 -w l.wav "Gestern war ich mit meinem Bruder in der Stadt. Wir haben ein Geschenk für unsere Mutter gesucht und am Ende eine schöne Vase gefunden. Danach haben wir noch einen Kaffee getrunken und sind mit dem Bus nach Hause gefahren."
+          for f in s l; do ffmpeg -loglevel error -y -i $f.wav -ar 16000 -ac 1 -c:a pcm_s16le ${f}16.wav; done
+          for f in s l; do echo "$f: $(ffprobe -v error -show_entries format=duration -of csv=p=0 ${f}16.wav) s"; done
+      - name: Transcribe like the plugin (greedy, no fallback, German, window fitting the audio)
         run: |
           cli=app/src/main/cpp/whisper.cpp/build/bin/whisper-cli
-          wav=app/src/main/cpp/whisper.cpp/samples/jfk.wav
-          for m in turbo-q5_0 german-q5_0; do
-            for ac in 0 576; do
-              echo "=== $m audio_ctx=$ac"
-              $cli -m /tmp/m/$m.bin -f $wav -t 4 -ac $ac -l auto 2>&1 | grep -E "n_vocab|n_audio_ctx|n_mels|n_text_layer|ftype|type  |error|failed|^\[|load time|total time|lang" || echo "exit $?"
+          for m in german-q5_0 turbo-q5_0; do
+            for f in s l; do
+              d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 /tmp/a/${f}16.wav)
+              ac=$(python3 -c "import math;fr=int(float('$d')*50)+64;print(((fr+63)//64)*64)")
+              for a in $ac 0; do
+                echo "=== $m $f (${d}s) audio_ctx=$a"
+                timeout 300 $cli -m /tmp/m/$m.bin -f /tmp/a/${f}16.wav -t 4 -l de -ac $a -bs 1 -bo 1 -nf -nt -mc 0 -sns 2>&1 | grep -vE "^whisper_(init|model|backend|default|mel|kv|compute|init_state)|^ggml|^system_info|^main:|^\s*$|load_backend|register|^whisper_print_timings:  *(fallbacks|mel|sample|batchd|prompt)" || echo "exit $?"
+              done
             done
           done
