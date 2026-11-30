@@ -1,4 +1,4 @@
-name: Model load test on ARM
+name: Signing certificates of the LeanBitLab APKs
 
 on:
   push:
@@ -8,39 +8,22 @@ permissions:
   contents: read
 
 jobs:
-  arm:
-    runs-on: ubuntu-24.04-arm
+  certs:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: CPU
-        run: lscpu | grep -iE "model name|flags" | cut -c1-400
-      - name: Build like the plugin (CPU variants loaded at runtime, KleidiAI, thread pool patch)
+      - name: Download release APKs and print their signing certificates
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd app/src/main/cpp/whisper.cpp
-          git apply ../patches/whisper-threadpool.patch
-          cmake -B build -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=ON \
-            -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF -DGGML_CPU_ALL_VARIANTS=ON -DGGML_CPU_KLEIDIAI=ON \
-            -DGGML_OPENMP=OFF -DWHISPER_NO_OPENMP=ON >/dev/null
-          cmake --build build -j4 2>&1 | grep -E 'error|warning: .*sme' | head -20 || true
-          ls build/bin
-      - name: Download models
-        run: |
-          mkdir -p /tmp/m && cd /tmp/m
-          base=https://github.com/4di-hello/LeanType-Voice-Plugin/releases/download/turbo-german-models
-          curl -sSfL -o q4_0.bin $base/ggml-turbo-german-q4_0.bin
-          curl -sSfL -o q8_0.bin $base/ggml-turbo-german-q8_0.bin
-          curl -sSfL -o q5_0.bin https://huggingface.co/cstr/whisper-large-v3-turbo-german-ggml/resolve/main/ggml-model-q5_0.bin
-          curl -sSfL -o futo244.bin https://dl.keyboard.futo.org/voice-input-multilingual-244.bin
-          ls -l
-      - name: Load each model
-        run: |
-          cd app/src/main/cpp/whisper.cpp/build/bin
-          for m in futo244 q5_0 q8_0 q4_0; do
-            echo "=== $m"
-            ./whisper-cli -m /tmp/m/$m.bin -f ../../samples/jfk.wav -t 4 -l en -bs 1 -bo 1 -nf -nt 2>&1 \
-              | grep -vE "^whisper_model_load: +(n_|ftype|qntvr|type)|^whisper_init_state|^whisper_kv|^whisper_mel|^main: processing" | tail -25 || true
-            echo "exit ${PIPESTATUS[0]}"
+          apksigner=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          mkdir -p apks && cd apks
+          for repo in LeanBitLab/LeanType LeanBitLab/LeanType-Voice-Plugin LeanBitLab/LeanType-Offline-AI-Plugin; do
+            tag=$(gh release list --repo $repo --limit 1 --json tagName -q '.[0].tagName')
+            echo "### $repo $tag"
+            gh release download "$tag" --repo $repo --pattern '*.apk' --dir "$(basename $repo)" || true
+          done
+          for f in */*.apk; do
+            echo "=== $f"
+            $apksigner verify --print-certs "$f" 2>/dev/null | grep -E "certificate DN|SHA-256 digest" | head -2
+            $ANDROID_HOME/build-tools/*/aapt2 dump packagename "$f" 2>/dev/null | head -1 || true
           done
