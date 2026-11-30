@@ -1,51 +1,56 @@
-name: Model load test
+name: Model quantize
 
 on:
   push:
     branches: [model-test]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  test:
+  quantize:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Build whisper-cli (same whisper.cpp as the plugin)
+      - name: Build tools (same whisper.cpp as the plugin)
         run: |
           cd app/src/main/cpp/whisper.cpp
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=ON >/dev/null
-          cmake --build build -j4 --target whisper-cli >/dev/null
-          ls -la build/bin/whisper-cli
-      - name: Download models
+          cmake --build build -j4 --target whisper-cli whisper-quantize >/dev/null
+          ls build/bin
+      - name: Download f16 model and quantize
         run: |
           mkdir -p /tmp/m && cd /tmp/m
-          curl -sSfL -o german-q5_0.bin https://huggingface.co/cstr/whisper-large-v3-turbo-german-ggml/resolve/main/ggml-model-q5_0.bin
-          curl -sSfL -o turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
-          ls -l; sha256sum *.bin
-          for f in *.bin; do echo "$f: $(head -c 4 $f | xxd -p)"; done
-      - name: German test audio (espeak-ng)
+          curl -sSfL -o f16.bin https://huggingface.co/cstr/whisper-large-v3-turbo-german-ggml/resolve/main/ggml-model.bin
+          q=$GITHUB_WORKSPACE/app/src/main/cpp/whisper.cpp/build/bin/whisper-quantize
+          $q f16.bin ggml-turbo-german-q8_0.bin q8_0 | tail -2
+          $q f16.bin ggml-turbo-german-q4_0.bin q4_0 | tail -2
+          ls -l; sha256sum f16.bin ggml-turbo-german-*.bin | tee SHA256SUMS.txt
+      - name: German test audio
         run: |
           sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq --no-install-recommends espeak-ng ffmpeg >/dev/null
           mkdir -p /tmp/a && cd /tmp/a
           espeak-ng -v de -s 150 -w s.wav "Ich komme heute etwas später nach Hause, weil der Zug Verspätung hat."
-          espeak-ng -v de -s 150 -w l.wav "Gestern war ich mit meinem Bruder in der Stadt. Wir haben ein Geschenk für unsere Mutter gesucht und am Ende eine schöne Vase gefunden. Danach haben wir noch einen Kaffee getrunken und sind mit dem Bus nach Hause gefahren."
+          espeak-ng -v de -s 150 -w l.wav "Gestern war ich mit meinem Bruder in der Stadt. Wir haben ein Geschenk für unsere Mutter gesucht und am Ende eine schöne Vase gefunden. Auf dem Rückweg hat es angefangen zu regnen, deshalb waren wir komplett nass, als wir zu Hause waren."
           for f in s l; do ffmpeg -loglevel error -y -i $f.wav -ar 16000 -ac 1 -c:a pcm_s16le ${f}16.wav; done
-          for f in s l; do echo "$f: $(ffprobe -v error -show_entries format=duration -of csv=p=0 ${f}16.wav) s"; done
-      - name: Transcribe like the plugin (greedy, no fallback, German, window fitting the audio)
+      - name: Check the quantized models
         run: |
           cli=app/src/main/cpp/whisper.cpp/build/bin/whisper-cli
-          for m in german-q5_0 turbo-q5_0; do
-            for f in s l; do
-              d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 /tmp/a/${f}16.wav)
-              ac=$(python3 -c "import math;fr=int(float('$d')*50)+64;print(((fr+63)//64)*64)")
-              for a in $ac 0; do
-                echo "=== $m $f (${d}s) audio_ctx=$a"
-                timeout 300 $cli -m /tmp/m/$m.bin -f /tmp/a/${f}16.wav -t 4 -l de -ac $a -bs 1 -bo 1 -nf -nt -mc 0 -sns 2>&1 | grep -vE "^whisper_(init|model|backend|default|mel|kv|compute|init_state)|^ggml|^system_info|^main:|^\s*$|load_backend|register|^whisper_print_timings:  *(fallbacks|mel|sample|batchd|prompt)" || echo "exit $?"
-              done
-            done
-          done
+          for m in q8_0 q4_0; do for f in s l; do
+            d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 /tmp/a/${f}16.wav)
+            ac=$(python3 -c "fr=int(float('$d')*50)+64;print(((fr+63)//64)*64)")
+            echo "=== $m $f audio_ctx=$ac"
+            $cli -m /tmp/m/ggml-turbo-german-$m.bin -f /tmp/a/${f}16.wav -t 4 -l de -ac $ac -bs 1 -bo 1 -nf -nt -mc 0 -sns 2>/dev/null
+          done; done
+      - name: Publish as pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /tmp/m
+          gh release create turbo-german-models --repo "$GITHUB_REPOSITORY" --prerelease --target model-test \
+            --title "Whisper Turbo German, q8_0 and q4_0 (test)" \
+            --notes "primeline/whisper-large-v3-turbo-german (Apache-2.0), f16 GGML from cstr/whisper-large-v3-turbo-german-ggml, quantized with whisper.cpp 1.9.6 (whisper-quantize). For testing in LeanType+. SHA-256 in SHA256SUMS.txt." \
+            ggml-turbo-german-q8_0.bin ggml-turbo-german-q4_0.bin SHA256SUMS.txt
