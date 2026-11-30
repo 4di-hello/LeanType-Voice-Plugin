@@ -30,7 +30,7 @@ jobs:
           for f in *.bin; do echo "$f: $(head -c 4 $f | xxd -p)"; done
       - name: German test audio (espeak-ng)
         run: |
-          sudo apt-get install -y -qq espeak-ng >/dev/null
+          sudo apt-get install -y -qq espeak-ng ffmpeg >/dev/null
           mkdir -p /tmp/a && cd /tmp/a
           espeak-ng -v de -s 150 -w s.wav "Ich komme heute etwas später nach Hause, weil der Zug Verspätung hat."
           espeak-ng -v de -s 150 -w l.wav "Gestern war ich mit meinem Bruder in der Stadt. Wir haben ein Geschenk für unsere Mutter gesucht und am Ende eine schöne Vase gefunden. Danach haben wir noch einen Kaffee getrunken und sind mit dem Bus nach Hause gefahren."
