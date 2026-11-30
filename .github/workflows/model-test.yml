@@ -1,4 +1,4 @@
-name: Signing certificates of the LeanBitLab APKs
+name: Compile check
 
 on:
   push:
@@ -8,22 +8,18 @@ permissions:
   contents: read
 
 jobs:
-  certs:
+  kotlin:
     runs-on: ubuntu-latest
     steps:
-      - name: Download release APKs and print their signing certificates
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          apksigner=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
-          mkdir -p apks && cd apks
-          for repo in LeanBitLab/LeanType LeanBitLab/LeanType-Voice-Plugin LeanBitLab/LeanType-Offline-AI-Plugin; do
-            tag=$(gh release list --repo $repo --limit 1 --json tagName -q '.[0].tagName')
-            echo "### $repo $tag"
-            gh release download "$tag" --repo $repo --pattern '*.apk' --dir "$(basename $repo)" || true
-          done
-          for f in */*.apk; do
-            echo "=== $f"
-            $apksigner verify --print-certs "$f" 2>/dev/null | grep -E "certificate DN|SHA-256 digest" | head -2
-            $ANDROID_HOME/build-tools/*/aapt2 dump packagename "$f" 2>/dev/null | head -1 || true
-          done
+      - uses: actions/checkout@v4
+        with:
+          ref: pr/caller-check
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Compile Kotlin
+        run: ./gradlew --no-daemon -q compileReleaseKotlin compileDebugKotlin 2>&1 | grep -vE "^w: |deprecated" | tail -30
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest 2>&1 | grep -E "tests completed|FAILED|BUILD" | tail -10
