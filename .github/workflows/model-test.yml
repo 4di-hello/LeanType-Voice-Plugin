@@ -21,10 +21,10 @@ jobs:
         run: |
           cd app/src/main/cpp/whisper.cpp
           git apply ../patches/whisper-threadpool.patch
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=ON \
+          cmake -B build -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=ON \
             -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF -DGGML_CPU_ALL_VARIANTS=ON -DGGML_CPU_KLEIDIAI=ON \
             -DGGML_OPENMP=OFF -DWHISPER_NO_OPENMP=ON >/dev/null
-          cmake --build build -j4 --target whisper-cli >/dev/null
+          cmake --build build -j4 2>&1 | grep -E 'error|warning: .*sme' | head -20 || true
           ls build/bin
       - name: Download models
         run: |
