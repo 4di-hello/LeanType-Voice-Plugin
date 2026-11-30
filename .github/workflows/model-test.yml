@@ -1,4 +1,4 @@
-name: Compile check
+name: Plugin release signatures
 
 on:
   push:
@@ -8,23 +8,23 @@ permissions:
   contents: read
 
 jobs:
-  kotlin:
+  certs:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        ref: [pr/caller-check, pr/faster-recognition]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ matrix.ref }}
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - name: Compile Kotlin
+      - name: Signing certificate (or file hash if unsigned) of every plugin release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          ./gradlew --no-daemon compileDebugKotlin 2>&1 | grep -E "^e: |BUILD|FAILURE" | tail -30
-      - name: Unit tests
-        run: |
-          ./gradlew --no-daemon testDebugUnitTest 2>&1 | grep -E "tests completed|FAILED|BUILD" | tail -10
+          apksigner=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          for repo in LeanBitLab/Leantype-Handwriting-Plugin LeanBitLab/LeanType-Translation-Plugin LeanBitLab/LeanType-Offline-AI-Plugin LeanBitLab/LeanType-OCR-Plugin LeanBitLab/LeanType-CJK-Plugin LeanBitLab/LeanType-Voice-Plugin LeanBitLab/LeanType-Gif-Plugin; do
+            for tag in $(gh release list --repo $repo --limit 30 --json tagName -q '.[].tagName'); do
+              d="dl/$(basename $repo)/$tag"; mkdir -p "$d"
+              gh release download "$tag" --repo $repo --pattern '*.apk' --dir "$d" 2>/dev/null || true
+              for f in "$d"/*.apk; do
+                [ -f "$f" ] || continue
+                cert=$($apksigner verify --print-certs "$f" 2>/dev/null | grep -m1 "SHA-256 digest" | awk '{print $NF}')
+                echo "RESULT $(basename $repo) $tag $(basename "$f") cert=${cert:-none} file=$(sha256sum "$f" | cut -c1-64)"
+                rm -f "$f"
+              done
+            done
+          done
