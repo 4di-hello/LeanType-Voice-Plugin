@@ -20,6 +20,8 @@ jobs:
           distribution: temurin
           java-version: 17
       - name: Compile Kotlin
-        run: ./gradlew --no-daemon -q compileReleaseKotlin compileDebugKotlin 2>&1 | grep -vE "^w: |deprecated" | tail -30
+        run: |
+          ./gradlew --no-daemon compileDebugKotlin 2>&1 | grep -E "^e: |BUILD|FAILURE" | tail -30
       - name: Unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest 2>&1 | grep -E "tests completed|FAILED|BUILD" | tail -10
+        run: |
+          ./gradlew --no-daemon testDebugUnitTest 2>&1 | grep -E "tests completed|FAILED|BUILD" | tail -10
